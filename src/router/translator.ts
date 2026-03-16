@@ -12,6 +12,7 @@
 import {
   OpenAIChatCompletionRequest,
   OpenAIMessage,
+  OpenAIContentBlock,
   OpenAITool,
   OpenAIChatCompletionResponse,
   OpenAIErrorResponse,
@@ -22,6 +23,28 @@ import {
   ContentBlock,
 } from '../types.js';
 import { mapOpenAIModelToAnthropic } from './model-mapper.js';
+
+/**
+ * Extract text from OpenAI message content, which can be a string, null,
+ * or an array of content blocks per the OpenAI Chat Completions spec.
+ */
+function extractTextContent(content: string | OpenAIContentBlock[] | null): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    const unsupported = content.filter((block) => block.type !== 'text');
+    if (unsupported.length > 0) {
+      const types = [...new Set(unsupported.map((b) => b.type))].join(', ');
+      throw new Error(
+        `Unsupported content block type(s): ${types}. Only text content blocks are supported.`
+      );
+    }
+    return content
+      .filter((block) => block.text)
+      .map((block) => block.text!)
+      .join('');
+  }
+  return '';
+}
 
 /**
  * Translate OpenAI Chat Completion request to Anthropic Messages API request
@@ -35,47 +58,122 @@ export function translateOpenAIToAnthropic(
 
   for (const msg of openaiRequest.messages) {
     if (msg.role === 'system') {
-      systemMessages.push(msg.content || '');
+      systemMessages.push(extractTextContent(msg.content));
     } else {
       conversationMessages.push(msg);
     }
   }
 
-  // Consolidate consecutive same-role messages for Anthropic's alternation requirement
+  // Build Anthropic messages handling tool_use/tool_result round-trips
   const anthropicMessages: Message[] = [];
-  let currentRole: 'user' | 'assistant' | null = null;
-  let currentContent: string[] = [];
 
   for (const msg of conversationMessages) {
-    if (msg.role === 'tool') {
-      // Skip tool messages for now - they need special handling
-      continue;
-    }
-
-    const role = msg.role as 'user' | 'assistant';
-
-    if (role === currentRole) {
-      // Same role, accumulate content
-      currentContent.push(msg.content || '');
-    } else {
-      // Role changed, flush current message
-      if (currentRole && currentContent.length > 0) {
-        anthropicMessages.push({
-          role: currentRole,
-          content: currentContent.join('\n\n'),
-        });
+    if (msg.role === 'assistant') {
+      // Build content blocks for assistant messages
+      const contentBlocks: ContentBlock[] = [];
+      const text = extractTextContent(msg.content);
+      if (text) {
+        contentBlocks.push({ type: 'text', text });
       }
-      currentRole = role;
-      currentContent = [msg.content || ''];
+      // Convert OpenAI tool_calls to Anthropic tool_use blocks
+      if (msg.tool_calls && msg.tool_calls.length > 0) {
+        for (const tc of msg.tool_calls) {
+          let input: Record<string, unknown>;
+          try {
+            input = JSON.parse(tc.function.arguments);
+          } catch (e) {
+            throw new Error(
+              `Failed to parse tool call arguments for "${tc.function.name}" (id: ${tc.id}): ${e instanceof Error ? e.message : String(e)}`
+            );
+          }
+          if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+            throw new Error(
+              `Tool call arguments for "${tc.function.name}" (id: ${tc.id}) must be a JSON object, got ${input === null ? 'null' : Array.isArray(input) ? 'array' : typeof input}`
+            );
+          }
+          contentBlocks.push({
+            type: 'tool_use',
+            id: tc.id,
+            name: tc.function.name,
+            input,
+          });
+        }
+      }
+      if (contentBlocks.length > 0) {
+        // Merge with previous assistant message if needed (Anthropic requires alternation)
+        const prev = anthropicMessages[anthropicMessages.length - 1];
+        if (prev && prev.role === 'assistant') {
+          if (typeof prev.content === 'string') {
+            prev.content = [{ type: 'text', text: prev.content }];
+          }
+          (prev.content as ContentBlock[]).push(...contentBlocks);
+        } else {
+          anthropicMessages.push({
+            role: 'assistant',
+            content:
+              contentBlocks.length === 1 && contentBlocks[0].type === 'text'
+                ? (contentBlocks[0].text as string)
+                : contentBlocks,
+          });
+        }
+      }
+    } else if (msg.role === 'tool') {
+      if (!msg.tool_call_id) {
+        // Missing tool_call_id — treat as a regular user message
+        const text = extractTextContent(msg.content);
+        if (text) {
+          const prev = anthropicMessages[anthropicMessages.length - 1];
+          if (prev && prev.role === 'user') {
+            if (typeof prev.content === 'string') {
+              prev.content = prev.content + '\n\n' + text;
+            } else if (Array.isArray(prev.content)) {
+              (prev.content as ContentBlock[]).push({ type: 'text', text });
+            }
+          } else {
+            anthropicMessages.push({ role: 'user', content: text });
+          }
+        }
+      } else {
+        // Convert OpenAI tool result to Anthropic tool_result in a user message
+        const toolResultBlock: ContentBlock = {
+          type: 'tool_result',
+          tool_use_id: msg.tool_call_id,
+          content: extractTextContent(msg.content) || '',
+        };
+        // Anthropic tool_results must be in user messages
+        const prev = anthropicMessages[anthropicMessages.length - 1];
+        if (prev && prev.role === 'user') {
+          if (Array.isArray(prev.content)) {
+            (prev.content as ContentBlock[]).push(toolResultBlock);
+          } else {
+            // Convert string content to array so we can append the tool_result
+            prev.content = [
+              { type: 'text', text: prev.content as string },
+              toolResultBlock,
+            ];
+          }
+        } else {
+          anthropicMessages.push({
+            role: 'user',
+            content: [toolResultBlock],
+          });
+        }
+      }
+    } else {
+      // Regular user message
+      const text = extractTextContent(msg.content);
+      const prev = anthropicMessages[anthropicMessages.length - 1];
+      if (prev && prev.role === 'user') {
+        // Merge consecutive user messages
+        if (typeof prev.content === 'string') {
+          prev.content = prev.content + '\n\n' + text;
+        } else if (Array.isArray(prev.content)) {
+          (prev.content as ContentBlock[]).push({ type: 'text', text });
+        }
+      } else {
+        anthropicMessages.push({ role: 'user', content: text });
+      }
     }
-  }
-
-  // Flush final message
-  if (currentRole && currentContent.length > 0) {
-    anthropicMessages.push({
-      role: currentRole,
-      content: currentContent.join('\n\n'),
-    });
   }
 
   // Translate tools if present
@@ -87,9 +185,9 @@ export function translateOpenAIToAnthropic(
   // Build the Anthropic request
   const anthropicRequest: AnthropicRequest = {
     model: mapOpenAIModelToAnthropic(openaiRequest.model),
-    max_tokens: openaiRequest.max_tokens || 4096,
+    max_tokens: openaiRequest.max_tokens ?? 16384,
     messages: anthropicMessages,
-    stream: openaiRequest.stream || false,
+    stream: openaiRequest.stream ?? false,
   };
 
   // Add system messages if present
@@ -203,6 +301,12 @@ export async function* translateAnthropicStreamToOpenAI(
   let totalInputTokens = 0;
   let totalOutputTokens = 0;
 
+  // Track tool_use blocks being streamed
+  const toolCalls: { index: number; id: string; name: string; arguments: string }[] = [];
+  let currentToolIndex = -1;
+  let currentToolArgs = '';
+  let finishReason: string = 'stop';
+
   // Send initial chunk with role
   yield `data: ${JSON.stringify({
     id: messageId,
@@ -232,7 +336,76 @@ export async function* translateAnthropicStreamToOpenAI(
         try {
           const event = JSON.parse(data);
 
-          if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
+          if (
+            event.type === 'content_block_start' &&
+            event.content_block?.type === 'tool_use'
+          ) {
+            // Start of a tool_use block — flush any previous tool args
+            if (currentToolIndex >= 0 && currentToolArgs) {
+              toolCalls[currentToolIndex].arguments = currentToolArgs;
+            }
+            currentToolIndex = toolCalls.length;
+            currentToolArgs = '';
+            toolCalls.push({
+              index: currentToolIndex,
+              id: event.content_block.id,
+              name: event.content_block.name,
+              arguments: '',
+            });
+            // Send tool call start chunk
+            yield `data: ${JSON.stringify({
+              id: messageId,
+              object: 'chat.completion.chunk',
+              created: Math.floor(Date.now() / 1000),
+              model: originalModel,
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: currentToolIndex,
+                        id: event.content_block.id,
+                        type: 'function',
+                        function: { name: event.content_block.name, arguments: '' },
+                      },
+                    ],
+                  },
+                  finish_reason: null,
+                },
+              ],
+            })}\n\n`;
+          } else if (
+            event.type === 'content_block_delta' &&
+            event.delta?.type === 'input_json_delta'
+          ) {
+            // Tool arguments streaming — skip if no tool block has started
+            if (currentToolIndex < 0) continue;
+            currentToolArgs += event.delta.partial_json;
+            yield `data: ${JSON.stringify({
+              id: messageId,
+              object: 'chat.completion.chunk',
+              created: Math.floor(Date.now() / 1000),
+              model: originalModel,
+              choices: [
+                {
+                  index: 0,
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: currentToolIndex,
+                        function: { arguments: event.delta.partial_json },
+                      },
+                    ],
+                  },
+                  finish_reason: null,
+                },
+              ],
+            })}\n\n`;
+          } else if (
+            event.type === 'content_block_delta' &&
+            event.delta?.type === 'text_delta'
+          ) {
             // Text content delta
             yield `data: ${JSON.stringify({
               id: messageId,
@@ -247,9 +420,17 @@ export async function* translateAnthropicStreamToOpenAI(
                 },
               ],
             })}\n\n`;
-          } else if (event.type === 'message_delta' && event.usage) {
-            // Update token counts
-            totalOutputTokens = event.usage.output_tokens || totalOutputTokens;
+          } else if (event.type === 'message_delta') {
+            if (event.usage) {
+              totalOutputTokens = event.usage.output_tokens || totalOutputTokens;
+            }
+            if (event.delta?.stop_reason === 'tool_use') {
+              finishReason = 'tool_calls';
+            } else if (event.delta?.stop_reason === 'max_tokens') {
+              finishReason = 'length';
+            } else if (event.delta?.stop_reason) {
+              finishReason = 'stop';
+            }
           } else if (event.type === 'message_start' && event.message?.usage) {
             // Initial token count
             totalInputTokens = event.message.usage.input_tokens || 0;
@@ -259,6 +440,11 @@ export async function* translateAnthropicStreamToOpenAI(
         }
       }
     }
+  }
+
+  // Flush final tool args
+  if (currentToolIndex >= 0 && currentToolArgs) {
+    toolCalls[currentToolIndex].arguments = currentToolArgs;
   }
 
   // Send final chunk with usage information
@@ -271,7 +457,7 @@ export async function* translateAnthropicStreamToOpenAI(
       {
         index: 0,
         delta: {},
-        finish_reason: 'stop',
+        finish_reason: finishReason,
       },
     ],
     usage: {
