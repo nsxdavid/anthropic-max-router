@@ -23,7 +23,12 @@ const TOKEN_FILE = '.oauth-tokens.json';
  * Save tokens to file
  */
 export async function saveTokens(tokens: OAuthTokens): Promise<void> {
-  await fs.writeFile(TOKEN_FILE, JSON.stringify(tokens, null, 2), 'utf-8');
+  // Write then rename so a concurrent reader (the router, while `reauth` runs in
+  // another process) never sees a truncated file. The PID keeps the temporary
+  // name unique per process.
+  const temporaryFile = `${TOKEN_FILE}.${process.pid}.tmp`;
+  await fs.writeFile(temporaryFile, JSON.stringify(tokens, null, 2), 'utf-8');
+  await fs.rename(temporaryFile, TOKEN_FILE);
   console.log(`✅ Tokens saved to ${TOKEN_FILE}`);
 }
 
@@ -52,9 +57,30 @@ export function isTokenExpired(tokens: OAuthTokens): boolean {
 }
 
 /**
+ * The long-lived OAuth token from CLAUDE_CODE_OAUTH_TOKEN (the same variable
+ * name Claude Code reads), or undefined when it is unset or blank.
+ *
+ * This is read on every call rather than cached, so it stays a plain function
+ * of the environment; nothing else depends on it being stable.
+ */
+export function getEnvAccessToken(): string | undefined {
+  const token = process.env.CLAUDE_CODE_OAUTH_TOKEN?.trim();
+  return token ? token : undefined;
+}
+
+/**
  * Get valid access token, refreshing if necessary
  */
 export async function getValidAccessToken(): Promise<string> {
+  // A token from the environment has no refresh token and no known expiry, so
+  // there is nothing to refresh against; the token file is skipped entirely
+  // rather than consulted as a fallback, so that a stale file can never
+  // silently replace the credential the operator chose.
+  const envAccessToken = getEnvAccessToken();
+  if (envAccessToken !== undefined) {
+    return envAccessToken;
+  }
+
   const tokens = await loadTokens();
 
   if (!tokens) {

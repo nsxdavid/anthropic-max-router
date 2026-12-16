@@ -22,6 +22,7 @@ import {
   ContentBlock,
 } from '../types.js';
 import { mapOpenAIModelToAnthropic } from './model-mapper.js';
+import { observeStreamEvent, StreamUsage } from './usage.js';
 
 /**
  * Translate OpenAI Chat Completion request to Anthropic Messages API request
@@ -191,12 +192,16 @@ export function translateAnthropicToOpenAI(
 
 /**
  * Translate Anthropic streaming events to OpenAI streaming format
- * This returns a generator that yields OpenAI-formatted SSE strings
+ * This returns a generator that yields OpenAI-formatted SSE strings.
+ * The Anthropic usage seen along the way is written to `streamUsage` by the
+ * same parse that drives the translation, so the caller can record it
+ * without parsing the stream a second time.
  */
 export async function* translateAnthropicStreamToOpenAI(
   anthropicStream: AsyncIterable<Uint8Array>,
   originalModel: string,
-  messageId: string
+  messageId: string,
+  streamUsage: StreamUsage
 ): AsyncGenerator<string, void, unknown> {
   const decoder = new TextDecoder();
   let buffer = '';
@@ -231,6 +236,8 @@ export async function* translateAnthropicStreamToOpenAI(
 
         try {
           const event = JSON.parse(data);
+
+          observeStreamEvent(streamUsage, event);
 
           if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta') {
             // Text content delta

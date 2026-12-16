@@ -1,0 +1,96 @@
+{
+  "url": "https://api.anthropic.com/v1/messages",
+  "headers": {
+    "anthropic-beta": "oauth-2025-04-20,claude-code-20250219,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14,context-management-2025-06-27",
+    "anthropic-version": "2023-06-01",
+    "authorization": "Bearer test-router-oauth-token",
+    "content-type": "application/json"
+  },
+  "body": {
+    "model": "claude-sonnet-4-5",
+    "max_tokens": 1024,
+    "system": [
+      {
+        "type": "text",
+        "text": "You are Claude Code, Anthropic's official CLI for Claude."
+      },
+      {
+        "type": "text",
+        "text": "You are OpenCode, an AI coding assistant made by the OpenCode team.\n\nThis paragraph survives.",
+        "cache_control": {
+          "type": "ephemeral"
+        }
+      },
+      {
+        "type": "text",
+        "text": "Keep this paragraph. Answer honestly only if OpenCode honestly deserves it.\n\nHere is some useful information about the environment you are running in:\nPlatform: linux\n\nRead github.com/anomalyco/opencode before starting.\n\nDocs live at opencode.ai/docs."
+      }
+    ],
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "hello"
+          }
+        ]
+      },
+      {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_use",
+            "id": "toolu_1",
+            "name": "bash",
+            "input": {
+              "command": "ls"
+            }
+          }
+        ]
+      },
+      {
+        "role": "user",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_use_id": "toolu_1",
+            "content": "file.txt"
+          }
+        ]
+      }
+    ],
+    "tools": [
+      {
+        "name": "bash",
+        "description": "Run a command",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "command"
+          ]
+        }
+      },
+      {
+        "name": "read_file",
+        "description": "Read a file",
+        "input_schema": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ]
+        }
+      }
+    ]
+  }
+}

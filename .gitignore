@@ -10,10 +10,16 @@ dist/
 .env.local
 .env.*.local
 
-# OAuth tokens (NEVER commit these!)
+<arg_value># OAuth tokens (NEVER commit these!)
 .oauth-tokens.json
 tokens.json
 *.tokens.json
+
+# Per-client usage statistics (contain client names)
+.router-stats.json
+.router-stats.json.*.tmp
+.router-keys.json
+.router-keys.json.*.tmp
 
 # API keys and secrets (NEVER commit these!)
 *.key
@@ -61,3 +67,9 @@ coverage/
 # Debug output
 debug/
 *.debug
+
+# Python
+__pycache__/
+*.pyc
+
+.tickets/

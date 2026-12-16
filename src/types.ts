@@ -85,6 +85,17 @@ export interface ToolChoice {
 }
 
 /**
+ * Token usage as Anthropic reports it on a Message. The cache fields are
+ * optional because Anthropic omits them when no cache was written or read.
+ */
+export interface Usage {
+  input_tokens: number;
+  output_tokens: number;
+  cache_creation_input_tokens?: number;
+  cache_read_input_tokens?: number;
+}
+
+/**
  * Anthropic API response
  */
 export interface AnthropicResponse {
@@ -95,12 +106,7 @@ export interface AnthropicResponse {
   model: string;
   stop_reason: string | null;
   stop_sequence: string | null;
-  usage: {
-    input_tokens: number;
-    output_tokens: number;
-    cache_creation_input_tokens?: number;
-    cache_read_input_tokens?: number;
-  };
+  usage: Usage;
 }
 
 /**

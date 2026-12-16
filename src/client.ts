@@ -83,7 +83,7 @@ export async function sendMessage(
     : [];
 
   const request: AnthropicRequest = {
-    model: options.model || 'claude-sonnet-4-5',
+    model: options.model || 'claude-sonnet-5-5',
     max_tokens: options.maxTokens || 1000,
     system: additionalSystem,
     messages: [
@@ -115,7 +115,7 @@ export async function testMaxPlanValidation(accessToken: string): Promise<{
 }> {
   // Intentionally use WRONG system prompt to trigger validation error
   const invalidRequest: AnthropicRequest = {
-    model: 'claude-sonnet-4-5',
+    model: 'claude-sonnet-5-5',
     max_tokens: 100,
     system: [
       {

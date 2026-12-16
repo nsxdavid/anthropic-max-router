@@ -23,7 +23,7 @@ async function testRouter() {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: 'claude-sonnet-4-5',
+      model: 'claude-sonnet-5-5',
       max_tokens: 100,
       messages: [
         { role: 'user', content: 'Say hello in one sentence.' }
@@ -43,7 +43,7 @@ async function testRouter() {
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      model: 'claude-sonnet-4-5',
+      model: 'claude-sonnet-5-5',
       max_tokens: 100,
       system: [
         { type: 'text', text: "You are Claude Code, Anthropic's official CLI for Claude." },

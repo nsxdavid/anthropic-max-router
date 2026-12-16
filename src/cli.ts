@@ -151,7 +151,7 @@ async function handleSendMessage() {
 
       try {
         const response = await sendMessage(accessToken, trimmed, {
-          model: 'claude-sonnet-4-5',
+          model: 'claude-sonnet-5-5',
           maxTokens: 1000,
         });
 

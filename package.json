@@ -14,14 +14,16 @@
     "build": "tsc",
     "prepublishOnly": "npm run build",
     "lint": "eslint 'src/**/*.ts'",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "format": "prettier --write 'src/**/*.ts'",
-    "check": "npm run format && npm run lint && npm run typecheck"
+    "check": "npm run format && npm run lint && npm run typecheck",
+    "test": "tsx --test tests/*.test.ts"
   },
   "files": [
     "dist",
     "README.md",
     "LICENSE",
+    "THIRD-PARTY-NOTICES.md",
     "CHANGELOG.md",
     "ANTHROPIC-MAX-PLAN-IMPLEMENTATION-GUIDE.md",
     "assets"

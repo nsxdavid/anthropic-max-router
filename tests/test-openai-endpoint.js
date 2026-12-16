@@ -85,11 +85,12 @@ async function test2_ModelMapping() {
   section('TEST 2: Model Name Mapping');
 
   const models = [
-    { input: 'gpt-4', expected: 'claude-sonnet-4-5' },
-    { input: 'gpt-4o', expected: 'claude-sonnet-4-5' },
-    { input: 'gpt-5', expected: 'claude-sonnet-4-5' },
-    { input: 'o1-mini', expected: 'claude-sonnet-4-5' },
-    { input: 'gpt-3.5-turbo', expected: 'claude-haiku-4-5' },
+    { input: 'gpt-4', expected: 'claude-sonnet-5-5' },
+    { input: 'gpt-4o', expected: 'claude-sonnet-5-5' },
+    { input: 'gpt-5', expected: 'claude-sonnet-5-5' },
+    { input: 'o1-mini', expected: 'claude-sonnet-5-5' },
+    { input: 'gpt-3.5-turbo', expected: 'claude-haiku-5-5' },
+    { input: 'claude-haiku-5-5', expected: 'claude-haiku-5-5' },
   ];
 
   log('Testing model mappings (check router logs for "Model: <claude-model>")', 'cyan');

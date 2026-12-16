@@ -1,0 +1,40 @@
+# Production deployment. Builds the router from local source and keeps its
+# OAuth token and mappings in the named data volume.
+#
+# On first deploy there are no OAuth tokens, so the service exits. Either
+# complete the OAuth flow with a TTY attached:
+#   docker compose run --rm -it main
+# The token is written to /data/.oauth-tokens.json and persists across restarts.
+#
+# Or skip the interactive flow by exporting CLAUDE_CODE_OAUTH_TOKEN (from
+# `claude setup-token`) before `docker compose up`; see the comment on the
+# variable below. With it set, the token file is not read.
+#
+# To redo the OAuth flow later, without restarting the service:
+#   docker compose exec -it main reauth
+# This has no effect on a deployment that runs with CLAUDE_CODE_OAUTH_TOKEN.
+
+services:
+  main:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ROUTER_HOST_PORT:-3000}:3000"
+    environment:
+      # No default: an unset ROUTER_API_KEY disables client authentication, so
+      # it must be provided explicitly in production.
+      - ROUTER_API_KEY
+      # No default: when unset, the router uses the OAuth token in the data
+      # volume instead. When set, the router sends this token to Anthropic and
+      # ignores the token file, so the container starts without the interactive
+      # OAuth flow. Export it in your shell (or a compose override / .env file)
+      # before `docker compose up`, with the token `claude setup-token` prints:
+      #   export CLAUDE_CODE_OAUTH_TOKEN='sk-ant-oat01-...'
+      # The token is not refreshed; when it expires (about a year), Anthropic
+      # answers 401 and the fix is a new `claude setup-token` and a restart.
+      - CLAUDE_CODE_OAUTH_TOKEN
+    volumes:
+      - data:/data
+
+volumes:
+  data:
